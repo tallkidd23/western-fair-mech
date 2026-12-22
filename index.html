@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Western Fair Mech</title>
+<style>
+html,body{margin:0;background:#1a0f1f;color:#ffd27a;font-family:"Courier New",monospace}
+#wrap{max-width:720px;margin:0 auto;padding:8px}
+h1{font-size:16px;margin:4px 0;text-align:center;letter-spacing:1px}
+#stage{position:relative;width:100%;aspect-ratio:8/5;border:4px solid #ffb347;box-shadow:0 0 0 4px #7a2e1d;background:#000}
+canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+#crt{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(to bottom,rgba(0,0,0,.22) 0,rgba(0,0,0,.22) 1px,transparent 1px,transparent 3px);box-shadow:inset 0 0 60px rgba(0,0,0,.55)}
+#ctl{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+button{font:bold 14px "Courier New",monospace;background:#e8452c;color:#fff1c9;border:3px solid #ffd27a;padding:10px 12px;min-height:44px;cursor:pointer}
+button.on{background:#2f9e44}
+button:active{transform:translateY(2px)}
+label{display:flex;align-items:center;gap:6px;font-size:13px;flex:1;min-width:180px}
+input[type=range]{flex:1;min-height:30px}
+#note{font-size:11px;opacity:.75;margin-top:6px;text-align:center}
+</style></head><body><div id="wrap">
+<h1>WESTERN FAIR DISTRICT MECH</h1>
+<div id="stage"><canvas id="c" width="320" height="200"></canvas><div id="crt"></div></div>
+<div id="ctl">
+<button id="walk">&#9654; START WALK</button>
+<button id="com">CENTER OF MASS: OFF</button>
+<button id="reset">RESET TO MAP</button>
+<label>SPEED <input id="spd" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
+</div>
+<div id="note">Stylized layout based on the Western Fair map: Grandstand &amp; casino on King St, Expo Centre (Agriplex) &amp; Sports Centre on Florence St, midway to the east.</div>
+</div>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+g.imageSmoothingEnabled=false;
+const W=320,H=200,GY=172;
+let walking=false,showCom=false,rise=0,rising=false,phase=0,shake=0,t0=performance.now(),scroll=0,wheel=0;
+let lastLiftL=0,lastLiftR=0;const dust=[];
+const $=id=>document.getElementById(id);
+const ease=x=>x<.5?2*x*x:1-Math.pow(-2*x+2,2)/2;
+const lerp=(a,b,k)=>a+(b-a)*k;
+const lerpR=(a,b,k)=>a.map((v,i)=>lerp(v,b[i],k));
+$('walk').onclick=()=>{
+  if(rise<1&&!rising){rising=true;walking=true}
+  else walking=!walking;
+  upd();
+};
+$('com').onclick=()=>{showCom=!showCom;upd()};
+$('reset').onclick=()=>{walking=false;rising=false;rise=0;phase=0;dust.length=0;upd()};
+function upd(){
+  $('walk').textContent=walking?'\u275A\u275A STOP WALK':'\u25B6 START WALK';
+  $('walk').classList.toggle('on',walking);
+  $('com').textContent='CENTER OF MASS: '+(showCom?'ON':'OFF');
+  $('com').classList.toggle('on',showCom);
+}
+function rect(x,y,w,h,c){g.fillStyle=c;g.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))}
+function bld(r,base,roof,dark,label){
+  const [x,y,w,h]=r;
+  rect(x,y,w,h,base);
+  rect(x,y,w,Math.max(2,h*.18),roof);
+  rect(x,y+h-2,w,2,dark);
+  rect(x,y,1,h,dark);rect(x+w-1,y,1,h,dark);
+  g.fillStyle='#fff1c9';g.font='bold 6px monospace';g.textAlign='center';
+  if(label&&w>20)g.fillText(label,x+w/2,y+h/2+2);
+}
+function ellipse(cx,cy,rx,ry,c,lw){
+  g.strokeStyle=c;g.lineWidth=lw;g.beginPath();g.ellipse(cx,cy,rx,ry,0,0,7);g.stroke();
+}
+function ferris(cx,cy,r,spin,col){
+  g.strokeStyle=col;g.lineWidth=1.5;
+  g.beginPath();g.arc(cx,cy,r,0,7);g.stroke();
+  g.beginPath();g.arc(cx,cy,r*.45,0,7);g.stroke();
+  for(let i=0;i<8;i++){
+    const a=spin+i*Math.PI/4,x=cx+Math.cos(a)*r,y=cy+Math.sin(a)*r;
+    g.beginPath();g.moveTo(cx,cy);g.lineTo(x,y);g.stroke();
+    rect(x-2,y-2,4,4,i%2?'#ffd23f':'#ff5d8f');
+  }
+  rect(cx-1,cy-1,3,3,'#fff1c9');
+}
+function frame(now){
+  const dt=Math.min(.05,(now-t0)/1000);t0=now;
+  const spd=parseFloat($('spd').value);
+  if(rising){rise=Math.min(1,rise+dt/2.6);if(rise>=1)rising=false}
+  wheel+=dt*(.4+(rise>=1&&walking?spd*.6:0));
+  let liftL=0,liftR=0,sway=0;
+  if(rise>=1&&walking){
+    phase+=dt*spd*Math.PI*1.6;
+    const s=Math.sin(phase);
+    liftL=Math.max(0,s)*9;liftR=Math.max(0,-s)*9;
+    sway=s*6;
+    scroll+=dt*spd*22*(0.5+Math.abs(Math.cos(phase)));
+    if(lastLiftL>1&&liftL<=1&&lastLiftL>liftL)plant(0);
+    if(lastLiftR>1&&liftR<=1&&lastLiftR>liftR)plant(1);
+  }
+  lastLiftL=liftL;lastLiftR=liftR;
+  shake*=Math.pow(.02,dt);
+  const k=ease(rise);
+  g.save();
+  if(shake>.2)g.translate(Math.round((Math.random()-.5)*shake),Math.round((Math.random()-.5)*shake));
+  if(k<1){
+    rect(0,0,W,H,'#3d6b2f');
+    for(let i=0;i<W;i+=8)for(let j=0;j<H;j+=8)if((i+j)%16==0)rect(i,j,8,8,'#437535');
+    rect(0,0,W,10,'#5a5a66');rect(0,H-10,W,10,'#5a5a66');
+    g.fillStyle='#fff1c9';g.font='bold 6px monospace';g.textAlign='left';
+    g.fillText('FLORENCE ST',6,7);g.fillText('KING ST',6,H-3);
+  }
+  if(k>0){
+    g.globalAlpha=k;
+    const sky=g.createLinearGradient(0,0,0,GY);
+    sky.addColorStop(0,'#2b1b4d');sky.addColorStop(.6,'#c2410c');sky.addColorStop(1,'#ffb347');
+    g.fillStyle=sky;g.fillRect(0,0,W,GY);
+    for(let i=0;i<30;i++)rect((i*53)%W,(i*29)%70,1,1,'#fff1c9');
+    rect(0,GY,W,H-GY,'#5b3a1e');
+    for(let i=-1;i<12;i++){
+      const x=((i*32-scroll)%384+384)%384-32;
+      rect(x,GY+4,16,2,'#7a4f28');rect(x+8,GY+14,16,2,'#7a4f28');
+    }
+    rect(0,GY,W,2,'#ffb347');
+    for(let i=0;i<W;i+=20){rect(i,28+Math.abs(Math.sin(i*.2+wheel))*2,10,6,i%40?'#ff5d8f':'#ffd23f')}
+    g.globalAlpha=1;
+  }
+  const cx=160,bx=cx+sway*k,hipY=GY-36;
+  const bob=walking&&rise>=1?Math.abs(Math.cos(phase))*-2:0;
+  const by=hipY+bob;
+  const P={race:[150,45,110,60],grand:[140,112,76,20],agri:[22,38,64,34],sports:[22,98,52,32],barn:[262,38,44,32],legL:[100,150,36,28],legR:[222,150,32,34]};
+  const armSw=Math.sin(phase)*5*(walking&&rise>=1?1:0);
+  const M={grand:[bx-28,by-62,56,56],agri:[bx-19,by-84,38,20],sports:[bx-44,by-60+armSw,13,46],barn:[bx+31,by-60-armSw,13,46],legL:[cx-24,by-4,17,40-liftL],legR:[cx+7,by-4,17,40-liftR]};
+  ferris(lerp(276,bx,k),lerp(150,by-48,k),lerp(16,24,k),wheel,k<1?'#f5f5f5':'#ffd23f');
+  if(k<1){
+    const r=P.race;
+    ellipse(r[0]+r[2]/2,r[1]+r[3]/2,r[2]/2,r[3]/2,'#c8a46a',5);
+    ellipse(r[0]+r[2]/2,r[1]+r[3]/2,r[2]/2-6,r[3]/2-6,'#2f5a24',1);
+    g.fillStyle='#fff1c9';g.font='bold 6px monospace';g.textAlign='center';
+    if(k<.5)g.fillText('RACEWAY',r[0]+r[2]/2,r[1]+r[3]/2+2);
+  }
+  const S=(a,b)=>lerpR(a,b,k);
+  bld(S(P.legL,M.legL),'#8b5a2b','#c98b4a','#4a2d14',k<.7?'McCORMICK':'');
+  bld(S(P.legR,M.legR),'#8b5a2b','#c98b4a','#4a2d14',k<.7?'TD THEATRE':'');
+  bld(S(P.sports,M.sports),'#3b6ea8','#6fa0d6','#1d3a5f',k<.7?'SPORTS CTR':'');
+  bld(S(P.barn,M.barn),'#a83b3b','#d66f6f','#5f1d1d',k<.7?'ANIMAL BARN':'');
+  bld(S(P.grand,M.grand),'#c2742a','#ffb347','#6b3a12',k<.7?'GRANDSTAND':'');
+  bld(S(P.agri,M.agri),'#2f8f83','#6fd1c3','#17514a',k<.7?'AGRIPLEX/EXPO':'');
+  if(k>.6){
+    g.globalAlpha=(k-.6)/.4;
+    rect(cx-26,by+36-liftL-1,21,3,'#4a2d14');
+    rect(cx+5,by+36-liftR-1,21,3,'#4a2d14');
+    const ey=by-76;
+    rect(bx-12,ey,8,4,'#fff1c9');rect(bx+4,ey,8,4,'#fff1c9');
+    rect(bx-9,ey+1,3,3,'#e8452c');rect(bx+7,ey+1,3,3,'#e8452c');
+    ellipse(bx,by-34,17,10,'#ffd23f',3);ellipse(bx,by-34,10,5,'#2f5a24',2);
+    rect(bx-5,by-36,10,4,'#2f5a24');
+    for(let i=0;i<6;i++)rect(bx-24+i*9,by-58,4,3,((Math.floor(wheel*6)+i)%2)?'#ffd23f':'#ff5d8f');
+    rect(bx-1,by-92,2,8,'#c0c0c0');rect(bx-2,by-95,4,3,Math.floor(wheel*5)%2?'#ff3b3b':'#7a1d1d');
+    g.globalAlpha=1;
+  }
+  for(let i=dust.length-1;i>=0;i--){
+    const d=dust[i];d.x+=d.vx*dt;d.y+=d.vy*dt;d.vy+=20*dt;d.life-=dt;
+    if(d.life<=0){dust.splice(i,1);continue}
+    g.globalAlpha=Math.min(1,d.life*2);
+    rect(d.x,d.y,d.s,d.s,'#d9b98a');
+  }
+  g.globalAlpha=1;
+  if(showCom&&k>=1){
+    const comY=by-30,footL=cx-16,footR=cx+16;
+    const planted=sway<0?footL:footR;
+    const inSup=Math.abs(bx-planted)<10;
+    rect(footL-10,GY+1,20,2,sway<0?'#5cff7a':'#555');
+    rect(footR-10,GY+1,20,2,sway>=0?'#5cff7a':'#555');
+    g.strokeStyle='#5cff7a';g.lineWidth=1;g.setLineDash([2,2]);
+    g.beginPath();g.moveTo(bx,comY);g.lineTo(bx,GY);g.stroke();g.setLineDash([]);
+    ellipse(bx,comY,5,5,'#fff',1.5);
+    rect(bx-1,comY-1,3,3,'#e8452c');
+    g.fillStyle='#fff';g.font='bold 6px monospace';g.textAlign='left';
+    g.fillText('COM '+(inSup?'SUPPORTED':'SHIFTING'),6,16);
+  }
+  g.restore();
+  if(k<1&&!rising&&rise===0){
+    g.fillStyle='#fff1c9';g.font='bold 7px monospace';g.textAlign='center';g.fillText('WESTERN FAIR DISTRICT - SITE PLAN',W/2,18);
+  }
+  requestAnimationFrame(frame);
+}
+function plant(side){
+  shake=4;
+  const fx=160+(side?16:-16);
+  for(let i=0;i<14;i++)dust.push({x:fx+(Math.random()-.5)*20,y:GY-1,vx:(Math.random()-.5)*50,vy:-Math.random()*30-5,life:.6+Math.random()*.5,s:1+Math.floor(Math.random()*3)});
+}
+requestAnimationFrame(frame);upd();
+</script></body></html>
